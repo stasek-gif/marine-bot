@@ -3,7 +3,7 @@ from flask import Flask
 import telebot
 from telebot import types
 
-TOKEN = "9112311455:AAHw5Kr8Qoo7OAGeA5Xvz9GNR3rCW9plMDk"
+TOKEN = "9112311455:AAF8KKApVd6rxJS1R6g_h_EFDoEbgesZezA"
 TOPIC_116, TOPIC_117 = 3, 2
 
 BASE = os.path.dirname(os.path.abspath(__file__))
