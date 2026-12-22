@@ -34,12 +34,63 @@ def save_data(data):
     with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f)
 
-def is_admin(chat_id, user_id):
+def is_real_admin(chat_id, user_id):
     try:
         member = bot.get_chat_member(chat_id, user_id)
-        return member.status in ["creator", "administrator"]
+        if member.status == "creator":
+            return True
+        if member.status == "administrator":
+            # Если у человека включено хоть одно реальное право админа (например, удаление или бан), считаем его командиром
+            return any([
+                member.can_delete_messages,
+                member.can_restrict_members,
+                member.can_promote_members,
+                member.can_change_info,
+                member.can_invite_users,
+                member.can_pin_messages,
+                member.can_manage_topics
+            ])
+        return False
     except Exception:
         return False
+
+def set_platoon_badge(chat_id, user_id, title):
+    try:
+        # Назначаем техническим админом с нулевыми правами только ради плашки (титула)
+        bot.promote_chat_member(
+            chat_id,
+            user_id,
+            can_manage_chat=True,
+            can_delete_messages=False,
+            can_manage_video_chats=False,
+            can_restrict_members=False,
+            can_promote_members=False,
+            can_change_info=False,
+            can_invite_users=False,
+            can_pin_messages=False,
+            can_manage_topics=False
+        )
+        bot.set_chat_administrator_custom_title(chat_id, user_id, title)
+    except Exception:
+        pass
+
+def remove_platoon_badge(chat_id, user_id):
+    try:
+        bot.promote_chat_member(
+            chat_id,
+            user_id,
+            can_manage_chat=False,
+            can_delete_messages=False,
+            can_manage_video_chats=False,
+            can_restrict_members=False,
+            can_promote_members=False,
+            can_change_info=False,
+            can_invite_users=False,
+            can_pin_messages=False,
+            can_manage_topics=False
+        )
+    except Exception:
+        pass
 
 @bot.message_handler(commands=["vzvody"])
 def send_menu(message):
@@ -60,7 +111,7 @@ def send_menu(message):
 def reset_user(message):
     if message.chat.type not in ["group", "supergroup"]:
         return
-    if not is_admin(message.chat.id, message.from_user.id):
+    if not is_real_admin(message.chat.id, message.from_user.id):
         return
     if not message.reply_to_message:
         bot.reply_to(message, "Отправьте команду /reset ответом (Reply) на сообщение бойца, которому нужно сбросить взвод.")
@@ -78,13 +129,16 @@ def reset_user(message):
 
     if removed:
         save_data(data)
-        bot.reply_to(message, f"✅ Взвод для {target_name} сброшен. Теперь он может выбрать взвод заново.")
+        if not is_real_admin(message.chat.id, target_id):
+            remove_platoon_badge(message.chat.id, target_id)
+        bot.reply_to(message, f"✅ Взвод и подпись для {target_name} сброшены. Теперь он может выбрать взвод заново.")
     else:
         bot.reply_to(message, f"Пользователь {target_name} ещё не выбирал взвод.")
 
 @bot.callback_query_handler(func=lambda call: call.data in ["join_116", "join_117"])
 def handle_join(call):
     user_id = call.from_user.id
+    chat_id = call.message.chat.id
     chosen_platoon = "116" if call.data == "join_116" else "117"
     data = load_data()
 
@@ -103,6 +157,11 @@ def handle_join(call):
 
     data[chosen_platoon].append(user_id)
     save_data(data)
+
+    # Ставим плашку "116 взвод" или "117 взвод" рядом с именем
+    if not is_real_admin(chat_id, user_id):
+        set_platoon_badge(chat_id, user_id, f"{chosen_platoon} взвод")
+
     bot.answer_callback_query(call.id, f"✅ Готово! Вы закреплены за {chosen_platoon} взводом. Смена взвода теперь недоступна.", show_alert=True)
 
 @bot.message_handler(func=lambda m: True, content_types=[
@@ -117,7 +176,7 @@ def moderate_topics(message):
         return
 
     user_id = message.from_user.id
-    if is_admin(message.chat.id, user_id):
+    if is_real_admin(message.chat.id, user_id):
         return
 
     data = load_data()
