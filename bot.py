@@ -73,8 +73,14 @@ def set_tag(cid, uid, title, on=True):
     except Exception:
         pass
 
-def del_msg(cid, mid, sec=20.0):
-    threading.Timer(sec, lambda: bot.delete_message(cid, mid) if mid else None).start()
+def del_msg(cid, mid, sec=1.0):
+    def _d():
+        try:
+            if mid:
+                bot.delete_message(cid, mid)
+        except Exception:
+            pass
+    threading.Timer(sec, _d).start()
 
 def u_link(uid, name):
     return chr(60) + f"a href='tg://user?id={uid}'" + chr(62) + name + chr(60) + "/a" + chr(62)
@@ -101,6 +107,7 @@ def priv_start(m):
 def cmd_vzvody(m):
     if m.chat.type not in ["group", "supergroup"]:
         return
+    del_msg(m.chat.id, m.message_id, 1.0)
     sync_db(m.chat.id)
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("116 взвод", callback_data="join_116"),
@@ -109,7 +116,10 @@ def cmd_vzvody(m):
 
 @bot.message_handler(commands=["spisok"])
 def cmd_spisok(m):
-    if m.chat.type not in ["group", "supergroup"] or not is_adm(m.chat.id, m.from_user.id):
+    if m.chat.type not in ["group", "supergroup"]:
+        return
+    del_msg(m.chat.id, m.message_id, 1.0)
+    if not is_adm(m.chat.id, m.from_user.id):
         return
     d = sync_db(m.chat.id)
     def fmt(uids):
@@ -130,10 +140,14 @@ def cmd_spisok(m):
     bot.send_message(m.chat.id, txt, parse_mode="HTML", message_thread_id=m.message_thread_id)
 @bot.message_handler(commands=["reset"])
 def cmd_reset(m):
-    if m.chat.type not in ["group", "supergroup"] or not is_adm(m.chat.id, m.from_user.id):
+    if m.chat.type not in ["group", "supergroup"]:
+        return
+    del_msg(m.chat.id, m.message_id, 1.0)
+    if not is_adm(m.chat.id, m.from_user.id):
         return
     if not m.reply_to_message:
-        bot.reply_to(m, "Ответьте (Reply) командой /reset на сообщение бойца.")
+        r = bot.send_message(m.chat.id, "Ответьте (Reply) командой /reset на сообщение бойца.", message_thread_id=m.message_thread_id)
+        del_msg(m.chat.id, r.message_id, 8.0)
         return
     tid = m.reply_to_message.from_user.id
     tnm = m.reply_to_message.from_user.first_name
@@ -145,37 +159,46 @@ def cmd_reset(m):
         w_json(DATA_F, d)
         if not is_adm(m.chat.id, tid):
             set_tag(m.chat.id, tid, "", False)
-        bot.reply_to(m, f"✅ Взвод для {tnm} сброшен.")
+        r = bot.send_message(m.chat.id, f"✅ Взвод для {tnm} сброшен.", message_thread_id=m.message_thread_id)
+        del_msg(m.chat.id, r.message_id, 10.0)
     else:
-        bot.reply_to(m, f"{tnm} ещё не выбирал взвод.")
+        r = bot.send_message(m.chat.id, f"{tnm} ещё не выбирал взвод.", message_thread_id=m.message_thread_id)
+        del_msg(m.chat.id, r.message_id, 8.0)
 
 @bot.message_handler(commands=["opros"])
 def cmd_opros(m):
-    if m.chat.type not in ["group", "supergroup"] or not is_adm(m.chat.id, m.from_user.id):
+    if m.chat.type not in ["group", "supergroup"]:
+        return
+    del_msg(m.chat.id, m.message_id, 1.0)
+    if not is_adm(m.chat.id, m.from_user.id):
         return
     pts = m.text.split(maxsplit=1)
     if len(pts) < 2 or not pts[1].strip():
-        bot.reply_to(m, "Пример: /opros Кто едет на выезд в субботу?")
+        r = bot.send_message(m.chat.id, "Пример: /opros Кто едет на выезд в субботу?", message_thread_id=m.message_thread_id)
+        del_msg(m.chat.id, r.message_id, 8.0)
         return
     pid = uuid.uuid4().hex[:8]
     ps = r_json(POLL_F, {})
     ps[pid] = {"q": pts[1].strip(), "yes_116": [], "no_116": [], "yes_117": [], "no_117": []}
     w_json(POLL_F, ps)
     bot.send_message(m.chat.id, p_txt(ps[pid]), parse_mode="HTML", message_thread_id=m.message_thread_id, reply_markup=p_kb(pid))
-    del_msg(m.chat.id, m.message_id, 1.0)
 
 @bot.message_handler(commands=["set_info"])
 def cmd_set_info(m):
-    if m.chat.type not in ["group", "supergroup"] or not is_adm(m.chat.id, m.from_user.id):
+    if m.chat.type not in ["group", "supergroup"]:
+        return
+    del_msg(m.chat.id, m.message_id, 1.0)
+    if not is_adm(m.chat.id, m.from_user.id):
         return
     pts = m.text.split(maxsplit=1)
     if len(pts) < 2 or not pts[1].strip():
-        bot.reply_to(m, "Напишите текст памятки после /set_info")
+        r = bot.send_message(m.chat.id, "Напишите текст памятки после /set_info", message_thread_id=m.message_thread_id)
+        del_msg(m.chat.id, r.message_id, 8.0)
         return
     with open(INFO_F, "w", encoding="utf-8") as f:
         f.write(pts[1].strip())
-    msg = bot.reply_to(m, "✅ Памятка сохранена! Вызов по команде /info.")
-    del_msg(m.chat.id, msg.message_id, 10.0)
+    msg = bot.send_message(m.chat.id, "✅ Памятка сохранена! Вызов по команде /info.", message_thread_id=m.message_thread_id)
+    del_msg(m.chat.id, msg.message_id, 8.0)
 
 @bot.message_handler(commands=["info"])
 def cmd_info(m):
@@ -183,15 +206,15 @@ def cmd_info(m):
     if m.chat.type == "private":
         bot.send_message(m.chat.id, f"📌 <b>Памятка:</b>\n\n{txt}", parse_mode="HTML")
         return
-    del_msg(m.chat.id, m.message_id, 3.0)
+    del_msg(m.chat.id, m.message_id, 1.0)
     try:
         bot.send_message(m.from_user.id, f"📌 <b>Памятка:</b>\n\n{txt}", parse_mode="HTML")
         ok = bot.send_message(m.chat.id, f"📩 {m.from_user.first_name}, отправил памятку в личку.", message_thread_id=m.message_thread_id)
-        del_msg(m.chat.id, ok.message_id, 8.0)
+        del_msg(m.chat.id, ok.message_id, 6.0)
     except Exception:
         un = bot.get_me().username
         w = bot.send_message(m.chat.id, f"⚠️ {m.from_user.first_name}, сначала запустите меня в личке (@{un}), затем повторите /info.", message_thread_id=m.message_thread_id)
-        del_msg(m.chat.id, w.message_id, 15.0)
+        del_msg(m.chat.id, w.message_id, 12.0)
 
 @bot.message_handler(content_types=["new_chat_members"])
 def on_join(m):
@@ -247,6 +270,9 @@ def on_msg(m):
         return
     cid, uid, tid = m.chat.id, m.from_user.id, m.message_thread_id
     txt = (m.text or m.caption or "").lower()
+    if txt.startswith("/"):
+        del_msg(cid, m.message_id, 1.0)
+        return
     if is_adm(cid, uid) and ("@116" in txt or "@117" in txt):
         d = sync_db(cid)
         for pl in ["116", "117"]:
