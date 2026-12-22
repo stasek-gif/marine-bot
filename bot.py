@@ -85,6 +85,11 @@ def del_msg(cid, mid, sec=1.0):
 def u_link(uid, name):
     return chr(60) + f"a href='tg://user?id={uid}'" + chr(62) + name + chr(60) + "/a" + chr(62)
 
+def get_info_text():
+    if os.path.exists(INFO_F):
+        return open(INFO_F, "r", encoding="utf-8").read().strip()
+    return "ℹ️ Памятка и расписание пока не заполнены."
+
 def p_txt(p):
     y1, n1 = len(p["yes_116"]), len(p["no_116"])
     y2, n2 = len(p["yes_117"]), len(p["no_117"])
@@ -101,7 +106,7 @@ def p_kb(pid):
 
 @bot.message_handler(commands=["start"], func=lambda m: m.chat.type == "private")
 def priv_start(m):
-    bot.send_message(m.chat.id, "👋 Привет! Теперь я могу присылать вам памятку в личку по команде /info.")
+    bot.send_message(m.chat.id, "👋 Привет! Памятку можно посмотреть по кнопке в закрепе группы или по команде /info.")
 
 @bot.message_handler(commands=["vzvody"])
 def cmd_vzvody(m):
@@ -112,6 +117,7 @@ def cmd_vzvody(m):
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("116 взвод", callback_data="join_116"),
            types.InlineKeyboardButton("117 взвод", callback_data="join_117"))
+    kb.add(types.InlineKeyboardButton("📌 Памятка / Расписание", callback_data="show_info"))
     bot.send_message(m.chat.id, "Выберите свой взвод", message_thread_id=m.message_thread_id, reply_markup=kb)
 
 @bot.message_handler(commands=["spisok"])
@@ -195,26 +201,24 @@ def cmd_set_info(m):
         r = bot.send_message(m.chat.id, "Напишите текст памятки после /set_info", message_thread_id=m.message_thread_id)
         del_msg(m.chat.id, r.message_id, 8.0)
         return
+    txt = pts[1].strip()
     with open(INFO_F, "w", encoding="utf-8") as f:
-        f.write(pts[1].strip())
-    msg = bot.send_message(m.chat.id, "✅ Памятка сохранена! Вызов по команде /info.", message_thread_id=m.message_thread_id)
+        f.write(txt)
+    note = f"✅ Памятка сохранена ({len(txt)}/200 симв.)!" if len(txt) <= 200 else f"⚠️ Сохранено, но текст длиннее 200 симв. ({len(txt)}) — во всплывающем окне он обрежется."
+    msg = bot.send_message(m.chat.id, note, message_thread_id=m.message_thread_id)
     del_msg(m.chat.id, msg.message_id, 8.0)
 
 @bot.message_handler(commands=["info"])
 def cmd_info(m):
-    txt = open(INFO_F, "r", encoding="utf-8").read().strip() if os.path.exists(INFO_F) else "ℹ️ Памятка пока пуста."
+    txt = get_info_text()
     if m.chat.type == "private":
         bot.send_message(m.chat.id, f"📌 <b>Памятка:</b>\n\n{txt}", parse_mode="HTML")
         return
     del_msg(m.chat.id, m.message_id, 1.0)
     try:
         bot.send_message(m.from_user.id, f"📌 <b>Памятка:</b>\n\n{txt}", parse_mode="HTML")
-        ok = bot.send_message(m.chat.id, f"📩 {m.from_user.first_name}, отправил памятку в личку.", message_thread_id=m.message_thread_id)
-        del_msg(m.chat.id, ok.message_id, 6.0)
     except Exception:
-        un = bot.get_me().username
-        w = bot.send_message(m.chat.id, f"⚠️ {m.from_user.first_name}, сначала запустите меня в личке (@{un}), затем повторите /info.", message_thread_id=m.message_thread_id)
-        del_msg(m.chat.id, w.message_id, 12.0)
+        pass
 
 @bot.message_handler(content_types=["new_chat_members"])
 def on_join(m):
@@ -222,6 +226,11 @@ def on_join(m):
         if not u.is_bot:
             g = bot.send_message(m.chat.id, f"👋 Добро пожаловать, {u.first_name}! Выберите свой взвод в закрепленном сообщении или через /vzvody.", message_thread_id=m.message_thread_id)
             del_msg(m.chat.id, g.message_id, 30.0)
+
+@bot.callback_query_handler(func=lambda c: c.data == "show_info")
+def cb_info(c):
+    txt = get_info_text()
+    bot.answer_callback_query(c.id, txt[:200], show_alert=True)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("poll_"))
 def cb_poll(c):
