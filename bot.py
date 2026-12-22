@@ -40,7 +40,6 @@ def is_real_admin(chat_id, user_id):
         if member.status == "creator":
             return True
         if member.status == "administrator":
-            # Если у человека включено хоть одно реальное право админа (например, удаление или бан), считаем его командиром
             return any([
                 member.can_delete_messages,
                 member.can_restrict_members,
@@ -54,9 +53,28 @@ def is_real_admin(chat_id, user_id):
     except Exception:
         return False
 
+def sync_from_badges(chat_id):
+    data = load_data()
+    changed = False
+    try:
+        admins = bot.get_chat_administrators(chat_id)
+        for member in admins:
+            title = (member.custom_title or "").strip().lower()
+            uid = member.user.id
+            if title == "116 взвод" and uid not in data["116"]:
+                data["116"].append(uid)
+                changed = True
+            elif title == "117 взвод" and uid not in data["117"]:
+                data["117"].append(uid)
+                changed = True
+        if changed:
+            save_data(data)
+    except Exception:
+        pass
+    return data
+
 def set_platoon_badge(chat_id, user_id, title):
     try:
-        # Назначаем техническим админом с нулевыми правами только ради плашки (титула)
         bot.promote_chat_member(
             chat_id,
             user_id,
@@ -92,10 +110,19 @@ def remove_platoon_badge(chat_id, user_id):
     except Exception:
         pass
 
+def delete_later(chat_id, message_id, delay=30.0):
+    def _del():
+        try:
+            bot.delete_message(chat_id, message_id)
+        except Exception:
+            pass
+    threading.Timer(delay, _del).start()
+
 @bot.message_handler(commands=["vzvody"])
 def send_menu(message):
     if message.chat.type not in ["group", "supergroup"]:
         return
+    sync_from_badges(message.chat.id)
     markup = types.InlineKeyboardMarkup()
     btn1 = types.InlineKeyboardButton("116 взвод", callback_data="join_116")
     btn2 = types.InlineKeyboardButton("117 взвод", callback_data="join_117")
@@ -105,6 +132,42 @@ def send_menu(message):
         "Выберите свой взвод",
         message_thread_id=message.message_thread_id,
         reply_markup=markup
+    )
+
+@bot.message_handler(commands=["spisok"])
+def show_lists(message):
+    if message.chat.type not in ["group", "supergroup"]:
+        return
+    if not is_real_admin(message.chat.id, message.from_user.id):
+        return
+
+    data = sync_from_badges(message.chat.id)
+
+    def format_platoon(uids):
+        if not uids:
+            return "— Пока никого нет\n"
+        lines = []
+        for idx, uid in enumerate(uids, 1):
+            try:
+                m = bot.get_chat_member(message.chat.id, uid)
+                name = m.user.first_name
+                if m.user.last_name:
+                    name += f" {m.user.last_name}"
+                lines.append(f"{idx}. <a href='tg://user?id={uid}'>{name}</a>")
+            except Exception:
+                lines.append(f"{idx}. Участник (ID: {uid})")
+        return "\n".join(lines) + "\n"
+
+    text = (
+        f"📋 <b>Список личного состава</b>\n\n"
+        f"🔹 <b>116 взвод ({len(data['116'])} чел.):</b>\n{format_platoon(data['116'])}\n"
+        f"🔸 <b>117 взвод ({len(data['117'])} чел.):</b>\n{format_platoon(data['117'])}"
+    )
+    bot.send_message(
+        message.chat.id,
+        text,
+        parse_mode="HTML",
+        message_thread_id=message.message_thread_id
     )
 
 @bot.message_handler(commands=["reset"])
@@ -119,7 +182,7 @@ def reset_user(message):
 
     target_id = message.reply_to_message.from_user.id
     target_name = message.reply_to_message.from_user.first_name
-    data = load_data()
+    data = sync_from_badges(message.chat.id)
 
     removed = False
     for p in ["116", "117"]:
@@ -135,12 +198,26 @@ def reset_user(message):
     else:
         bot.reply_to(message, f"Пользователь {target_name} ещё не выбирал взвод.")
 
+@bot.message_handler(content_types=["new_chat_members"])
+def greet_new_members(message):
+    for new_user in message.new_chat_members:
+        if new_user.is_bot:
+            continue
+        greet = bot.send_message(
+            message.chat.id,
+            f"👋 Добро пожаловать, <a href='tg://user?id={new_user.id}'>{new_user.first_name}</a>!\n"
+            f"Нажмите кнопку своего взвода в закрепленном сообщении Общего чата (или вызовите /vzvody), чтобы открыть доступ к своей теме.",
+            parse_mode="HTML",
+            message_thread_id=message.message_thread_id
+        )
+        delete_later(message.chat.id, greet.message_id, 30.0)
+
 @bot.callback_query_handler(func=lambda call: call.data in ["join_116", "join_117"])
 def handle_join(call):
     user_id = call.from_user.id
     chat_id = call.message.chat.id
     chosen_platoon = "116" if call.data == "join_116" else "117"
-    data = load_data()
+    data = sync_from_badges(chat_id)
 
     current_platoon = None
     if user_id in data["116"]:
@@ -158,7 +235,6 @@ def handle_join(call):
     data[chosen_platoon].append(user_id)
     save_data(data)
 
-    # Ставим плашку "116 взвод" или "117 взвод" рядом с именем
     if not is_real_admin(chat_id, user_id):
         set_platoon_badge(chat_id, user_id, f"{chosen_platoon} взвод")
 
@@ -167,30 +243,45 @@ def handle_join(call):
 @bot.message_handler(func=lambda m: True, content_types=[
     "text", "photo", "video", "document", "audio", "voice", "sticker", "animation", "video_note"
 ])
-def moderate_topics(message):
+def handle_messages(message):
     if message.chat.type not in ["group", "supergroup"]:
         return
 
+    chat_id = message.chat.id
+    user_id = message.from_user.id
     thread_id = message.message_thread_id
+    text_content = (message.text or message.caption or "").lower()
+
+    if is_real_admin(chat_id, user_id) and ("@116" in text_content or "@117" in text_content):
+        data = sync_from_badges(chat_id)
+        for platoon_num in ["116", "117"]:
+            if f"@{platoon_num}" in text_content and data[platoon_num]:
+                mentions = " ".join([f"<a href='tg://user?id={uid}'>\u200b</a>" for uid in data[platoon_num]])
+                bot.send_message(
+                    chat_id,
+                    f"📢 <b>Внимание, {platoon_num} взвод!</b>{mentions}",
+                    parse_mode="HTML",
+                    message_thread_id=thread_id
+                )
+
     if thread_id not in [TOPIC_116, TOPIC_117]:
         return
 
-    user_id = message.from_user.id
-    if is_real_admin(message.chat.id, user_id):
+    if is_real_admin(chat_id, user_id):
         return
 
-    data = load_data()
+    data = sync_from_badges(chat_id)
     allowed = (thread_id == TOPIC_116 and user_id in data["116"]) or (thread_id == TOPIC_117 and user_id in data["117"])
 
     if not allowed:
         try:
-            bot.delete_message(message.chat.id, message.message_id)
+            bot.delete_message(chat_id, message.message_id)
             warn = bot.send_message(
-                message.chat.id,
+                chat_id,
                 f"⚠️ {message.from_user.first_name}, у вас нет доступа к этой теме. Перейдите в Общий чат и нажмите /vzvody.",
                 message_thread_id=thread_id
             )
-            threading.Timer(10.0, lambda: bot.delete_message(message.chat.id, warn.message_id)).start()
+            delete_later(chat_id, warn.message_id, 10.0)
         except Exception:
             pass
 
