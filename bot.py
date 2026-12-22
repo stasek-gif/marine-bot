@@ -8,7 +8,7 @@ TOPIC_116, TOPIC_117 = 3, 2
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA_F = os.path.join(BASE, "platoons.json")
-INFO_F = os.path.join(BASE, "info.txt")
+DOCS_F = os.path.join(BASE, "docs.json")
 POLL_F = os.path.join(BASE, "polls.json")
 
 bot = telebot.TeleBot(TOKEN)
@@ -85,10 +85,20 @@ def del_msg(cid, mid, sec=1.0):
 def u_link(uid, name):
     return chr(60) + f"a href='tg://user?id={uid}'" + chr(62) + name + chr(60) + "/a" + chr(62)
 
-def get_info_text():
-    if os.path.exists(INFO_F):
-        return open(INFO_F, "r", encoding="utf-8").read().strip()
-    return "ℹ️ Памятка и расписание пока не заполнены."
+DOC_TITLES = {"plan": "📅 Планы на неделю", "rasp": "🕒 Расписание", "info": "📌 Памятка"}
+
+def send_doc_pm(uid, key):
+    docs = r_json(DOCS_F, {})
+    title = DOC_TITLES.get(key, "Информация")
+    if key not in docs:
+        bot.send_message(uid, f"ℹ️ Раздел «{title}» пока не заполнен администратором.")
+        return
+    item = docs[key]
+    if item["type"] == "photo":
+        cap = f"<b>{title}</b>\n\n{item['text']}" if item.get("text") else f"<b>{title}</b>"
+        bot.send_photo(uid, item["file_id"], caption=cap, parse_mode="HTML")
+    else:
+        bot.send_message(uid, f"<b>{title}</b>\n\n{item['text']}", parse_mode="HTML")
 
 def p_txt(p):
     y1, n1 = len(p["yes_116"]), len(p["no_116"])
@@ -106,7 +116,11 @@ def p_kb(pid):
 
 @bot.message_handler(commands=["start"], func=lambda m: m.chat.type == "private")
 def priv_start(m):
-    bot.send_message(m.chat.id, "👋 Привет! Памятку можно посмотреть по кнопке в закрепе группы или по команде /info.")
+    pts = m.text.split(maxsplit=1)
+    if len(pts) > 1 and pts[1] in DOC_TITLES:
+        send_doc_pm(m.chat.id, pts[1])
+        return
+    bot.send_message(m.chat.id, "👋 Привет! Используйте кнопки в закрепленном сообщении группы, чтобы получить планы, расписание или памятку.")
 
 @bot.message_handler(commands=["vzvody"])
 def cmd_vzvody(m):
@@ -117,7 +131,9 @@ def cmd_vzvody(m):
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("116 взвод", callback_data="join_116"),
            types.InlineKeyboardButton("117 взвод", callback_data="join_117"))
-    kb.add(types.InlineKeyboardButton("📌 Памятка / Расписание", callback_data="show_info"))
+    kb.add(types.InlineKeyboardButton("📅 Планы на неделю", callback_data="doc_plan"))
+    kb.add(types.InlineKeyboardButton("🕒 Расписание", callback_data="doc_rasp"),
+           types.InlineKeyboardButton("📌 Памятка", callback_data="doc_info"))
     bot.send_message(m.chat.id, "Выберите свой взвод", message_thread_id=m.message_thread_id, reply_markup=kb)
 
 @bot.message_handler(commands=["spisok"])
@@ -144,6 +160,7 @@ def cmd_spisok(m):
            f"🔹 <b>116 взвод ({len(d['116'])} чел.):</b>\n{fmt(d['116'])}\n"
            f"🔸 <b>117 взвод ({len(d['117'])} чел.):</b>\n{fmt(d['117'])}")
     bot.send_message(m.chat.id, txt, parse_mode="HTML", message_thread_id=m.message_thread_id)
+
 @bot.message_handler(commands=["reset"])
 def cmd_reset(m):
     if m.chat.type not in ["group", "supergroup"]:
@@ -189,34 +206,49 @@ def cmd_opros(m):
     w_json(POLL_F, ps)
     bot.send_message(m.chat.id, p_txt(ps[pid]), parse_mode="HTML", message_thread_id=m.message_thread_id, reply_markup=p_kb(pid))
 
-@bot.message_handler(commands=["set_info"])
-def cmd_set_info(m):
+def save_doc_handler(m, key):
     if m.chat.type not in ["group", "supergroup"]:
         return
     del_msg(m.chat.id, m.message_id, 1.0)
     if not is_adm(m.chat.id, m.from_user.id):
         return
-    pts = m.text.split(maxsplit=1)
-    if len(pts) < 2 or not pts[1].strip():
-        r = bot.send_message(m.chat.id, "Напишите текст памятки после /set_info", message_thread_id=m.message_thread_id)
+    raw = m.caption if m.photo else m.text
+    pts = (raw or "").split(maxsplit=1)
+    txt = pts[1].strip() if len(pts) > 1 else ""
+    if not m.photo and not txt:
+        r = bot.send_message(m.chat.id, f"Отправьте текст или фото с подписью /set_{key}", message_thread_id=m.message_thread_id)
         del_msg(m.chat.id, r.message_id, 8.0)
         return
-    txt = pts[1].strip()
-    with open(INFO_F, "w", encoding="utf-8") as f:
-        f.write(txt)
-    note = f"✅ Памятка сохранена ({len(txt)}/200 симв.)!" if len(txt) <= 200 else f"⚠️ Сохранено, но текст длиннее 200 симв. ({len(txt)}) — во всплывающем окне он обрежется."
-    msg = bot.send_message(m.chat.id, note, message_thread_id=m.message_thread_id)
-    del_msg(m.chat.id, msg.message_id, 8.0)
+    docs = r_json(DOCS_F, {})
+    if m.photo:
+        docs[key] = {"type": "photo", "file_id": m.photo[-1].file_id, "text": txt}
+    else:
+        docs[key] = {"type": "text", "text": txt}
+    w_json(DOCS_F, docs)
+    msg = bot.send_message(m.chat.id, f"✅ Раздел «{DOC_TITLES[key]}» обновлён!", message_thread_id=m.message_thread_id)
+    del_msg(m.chat.id, msg.message_id, 6.0)
 
-@bot.message_handler(commands=["info"])
-def cmd_info(m):
-    txt = get_info_text()
+@bot.message_handler(commands=["set_plan"], content_types=["text", "photo"])
+def cmd_set_plan(m):
+    save_doc_handler(m, "plan")
+
+@bot.message_handler(commands=["set_rasp"], content_types=["text", "photo"])
+def cmd_set_rasp(m):
+    save_doc_handler(m, "rasp")
+
+@bot.message_handler(commands=["set_info"], content_types=["text", "photo"])
+def cmd_set_info(m):
+    save_doc_handler(m, "info")
+
+@bot.message_handler(commands=["plan", "rasp", "info"])
+def cmd_get_doc(m):
+    key = m.text.split()[0].lstrip("/").split("@")[0]
     if m.chat.type == "private":
-        bot.send_message(m.chat.id, f"📌 <b>Памятка:</b>\n\n{txt}", parse_mode="HTML")
+        send_doc_pm(m.chat.id, key)
         return
     del_msg(m.chat.id, m.message_id, 1.0)
     try:
-        bot.send_message(m.from_user.id, f"📌 <b>Памятка:</b>\n\n{txt}", parse_mode="HTML")
+        send_doc_pm(m.from_user.id, key)
     except Exception:
         pass
 
@@ -227,10 +259,15 @@ def on_join(m):
             g = bot.send_message(m.chat.id, f"👋 Добро пожаловать, {u.first_name}! Выберите свой взвод в закрепленном сообщении или через /vzvody.", message_thread_id=m.message_thread_id)
             del_msg(m.chat.id, g.message_id, 30.0)
 
-@bot.callback_query_handler(func=lambda c: c.data == "show_info")
-def cb_info(c):
-    txt = get_info_text()
-    bot.answer_callback_query(c.id, txt[:200], show_alert=True)
+@bot.callback_query_handler(func=lambda c: c.data.startswith("doc_"))
+def cb_doc(c):
+    key = c.data.split("_")[1]
+    try:
+        send_doc_pm(c.from_user.id, key)
+        bot.answer_callback_query(c.id, f"📩 Раздел «{DOC_TITLES[key]}» отправлен вам в личные сообщения!")
+    except Exception:
+        un = bot.get_me().username
+        bot.answer_callback_query(c.id, url=f"https://t.me{un}?start={key}")
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("poll_"))
 def cb_poll(c):
@@ -301,3 +338,4 @@ def on_msg(m):
 threading.Thread(target=run_web, daemon=True).start()
 print("Бот успешно запущен!")
 bot.infinity_polling(skip_pending=True)
+
