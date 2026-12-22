@@ -81,7 +81,6 @@ def del_msg(cid, mid, sec=1.0):
         except Exception:
             pass
     threading.Timer(sec, _d).start()
-
 def u_link(uid, name):
     return chr(60) + f"a href='tg://user?id={uid}'" + chr(62) + name + chr(60) + "/a" + chr(62)
 
@@ -120,7 +119,7 @@ def priv_start(m):
     if len(pts) > 1 and pts[1] in DOC_TITLES:
         send_doc_pm(m.chat.id, pts[1])
         return
-    bot.send_message(m.chat.id, "👋 Привет! Используйте кнопки в закрепленном сообщении группы, чтобы получить планы, расписание или памятку.")
+    bot.send_message(m.chat.id, "👋 Привет! Используйте кнопки в закрепленных сообщениях группы, чтобы получить планы, расписание или памятку.")
 
 @bot.message_handler(commands=["vzvody"])
 def cmd_vzvody(m):
@@ -131,10 +130,18 @@ def cmd_vzvody(m):
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("116 взвод", callback_data="join_116"),
            types.InlineKeyboardButton("117 взвод", callback_data="join_117"))
+    bot.send_message(m.chat.id, "Выберите свой взвод", message_thread_id=m.message_thread_id, reply_markup=kb)
+
+@bot.message_handler(commands=["menu"])
+def cmd_menu(m):
+    if m.chat.type not in ["group", "supergroup"]:
+        return
+    del_msg(m.chat.id, m.message_id, 1.0)
+    kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("📅 Планы на неделю", callback_data="doc_plan"))
     kb.add(types.InlineKeyboardButton("🕒 Расписание", callback_data="doc_rasp"),
            types.InlineKeyboardButton("📌 Памятка", callback_data="doc_info"))
-    bot.send_message(m.chat.id, "Выберите свой взвод", message_thread_id=m.message_thread_id, reply_markup=kb)
+    bot.send_message(m.chat.id, "📂 <b>Информационный раздел</b>\nНажмите кнопку, чтобы получить данные в личные сообщения:", parse_mode="HTML", message_thread_id=m.message_thread_id, reply_markup=kb)
 
 @bot.message_handler(commands=["spisok"])
 def cmd_spisok(m):
@@ -160,7 +167,6 @@ def cmd_spisok(m):
            f"🔹 <b>116 взвод ({len(d['116'])} чел.):</b>\n{fmt(d['116'])}\n"
            f"🔸 <b>117 взвод ({len(d['117'])} чел.):</b>\n{fmt(d['117'])}")
     bot.send_message(m.chat.id, txt, parse_mode="HTML", message_thread_id=m.message_thread_id)
-
 @bot.message_handler(commands=["reset"])
 def cmd_reset(m):
     if m.chat.type not in ["group", "supergroup"]:
@@ -338,4 +344,3 @@ def on_msg(m):
 threading.Thread(target=run_web, daemon=True).start()
 print("Бот успешно запущен!")
 bot.infinity_polling(skip_pending=True)
-
