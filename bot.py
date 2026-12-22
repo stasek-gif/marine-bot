@@ -86,19 +86,6 @@ def u_link(uid, name):
 
 DOC_TITLES = {"plan": "📅 Планы на неделю", "rasp": "🕒 Расписание", "info": "📌 Памятка"}
 
-def send_doc_pm(uid, key):
-    docs = r_json(DOCS_F, {})
-    title = DOC_TITLES.get(key, "Информация")
-    if key not in docs:
-        bot.send_message(uid, f"ℹ️ Раздел «{title}» пока не заполнен администратором.")
-        return
-    item = docs[key]
-    if item["type"] == "photo":
-        cap = f"<b>{title}</b>\n\n{item['text']}" if item.get("text") else f"<b>{title}</b>"
-        bot.send_photo(uid, item["file_id"], caption=cap, parse_mode="HTML")
-    else:
-        bot.send_message(uid, f"<b>{title}</b>\n\n{item['text']}", parse_mode="HTML")
-
 def p_txt(p):
     y1, n1 = len(p["yes_116"]), len(p["no_116"])
     y2, n2 = len(p["yes_117"]), len(p["no_117"])
@@ -112,14 +99,6 @@ def p_kb(pid):
     kb.add(types.InlineKeyboardButton("✅ За", callback_data=f"poll_yes_{pid}"),
            types.InlineKeyboardButton("❌ Против", callback_data=f"poll_no_{pid}"))
     return kb
-
-@bot.message_handler(commands=["start"], func=lambda m: m.chat.type == "private")
-def priv_start(m):
-    pts = m.text.split(maxsplit=1)
-    if len(pts) > 1 and pts[1] in DOC_TITLES:
-        send_doc_pm(m.chat.id, pts[1])
-        return
-    bot.send_message(m.chat.id, "👋 Привет! Используйте кнопки в закрепленных сообщениях группы, чтобы получить планы, расписание или памятку.")
 
 @bot.message_handler(commands=["vzvody"])
 def cmd_vzvody(m):
@@ -139,9 +118,9 @@ def cmd_menu(m):
     del_msg(m.chat.id, m.message_id, 1.0)
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("📅 Планы на неделю", callback_data="doc_plan"))
-    kb.add(types.InlineKeyboardButton("🕒 Расписание", callback_data="doc_rasp"),
-           types.InlineKeyboardButton("📌 Памятка", callback_data="doc_info"))
-    bot.send_message(m.chat.id, "📂 <b>Информационный раздел</b>\nНажмите кнопку, чтобы получить данные в личные сообщения:", parse_mode="HTML", message_thread_id=m.message_thread_id, reply_markup=kb)
+    kb.add(types.InlineKeyboardButton("🕒 Расписание", callback_data="doc_rasp"))
+    kb.add(types.InlineKeyboardButton("📌 Памятка", callback_data="doc_info"))
+    bot.send_message(m.chat.id, "📂 <b>Информационный раздел</b>", parse_mode="HTML", message_thread_id=m.message_thread_id, reply_markup=kb)
 
 @bot.message_handler(commands=["spisok"])
 def cmd_spisok(m):
@@ -218,45 +197,30 @@ def save_doc_handler(m, key):
     del_msg(m.chat.id, m.message_id, 1.0)
     if not is_adm(m.chat.id, m.from_user.id):
         return
-    raw = m.caption if m.photo else m.text
-    pts = (raw or "").split(maxsplit=1)
+    pts = (m.text or "").split(maxsplit=1)
     txt = pts[1].strip() if len(pts) > 1 else ""
-    if not m.photo and not txt:
-        r = bot.send_message(m.chat.id, f"Отправьте текст или фото с подписью /set_{key}", message_thread_id=m.message_thread_id)
+    if not txt:
+        r = bot.send_message(m.chat.id, f"Напишите текст после команды /set_{key} (до 200 символов)", message_thread_id=m.message_thread_id)
         del_msg(m.chat.id, r.message_id, 8.0)
         return
     docs = r_json(DOCS_F, {})
-    if m.photo:
-        docs[key] = {"type": "photo", "file_id": m.photo[-1].file_id, "text": txt}
-    else:
-        docs[key] = {"type": "text", "text": txt}
+    docs[key] = {"type": "text", "text": txt}
     w_json(DOCS_F, docs)
-    msg = bot.send_message(m.chat.id, f"✅ Раздел «{DOC_TITLES[key]}» обновлён!", message_thread_id=m.message_thread_id)
-    del_msg(m.chat.id, msg.message_id, 6.0)
+    note = f"✅ «{DOC_TITLES[key]}» сохранено ({len(txt)}/200 симв.)!" if len(txt) <= 200 else f"⚠️ Сохранено, но текст длиннее 200 симв. ({len(txt)}) — во всплывающем окне он обрежется."
+    msg = bot.send_message(m.chat.id, note, message_thread_id=m.message_thread_id)
+    del_msg(m.chat.id, msg.message_id, 8.0)
 
-@bot.message_handler(commands=["set_plan"], content_types=["text", "photo"])
+@bot.message_handler(commands=["set_plan"])
 def cmd_set_plan(m):
     save_doc_handler(m, "plan")
 
-@bot.message_handler(commands=["set_rasp"], content_types=["text", "photo"])
+@bot.message_handler(commands=["set_rasp"])
 def cmd_set_rasp(m):
     save_doc_handler(m, "rasp")
 
-@bot.message_handler(commands=["set_info"], content_types=["text", "photo"])
+@bot.message_handler(commands=["set_info"])
 def cmd_set_info(m):
     save_doc_handler(m, "info")
-
-@bot.message_handler(commands=["plan", "rasp", "info"])
-def cmd_get_doc(m):
-    key = m.text.split()[0].lstrip("/").split("@")[0]
-    if m.chat.type == "private":
-        send_doc_pm(m.chat.id, key)
-        return
-    del_msg(m.chat.id, m.message_id, 1.0)
-    try:
-        send_doc_pm(m.from_user.id, key)
-    except Exception:
-        pass
 
 @bot.message_handler(content_types=["new_chat_members"])
 def on_join(m):
@@ -268,12 +232,13 @@ def on_join(m):
 @bot.callback_query_handler(func=lambda c: c.data.startswith("doc_"))
 def cb_doc(c):
     key = c.data.split("_")[1]
-    try:
-        send_doc_pm(c.from_user.id, key)
-        bot.answer_callback_query(c.id, f"📩 Раздел «{DOC_TITLES[key]}» отправлен вам в личные сообщения!")
-    except Exception:
-        un = bot.get_me().username
-        bot.answer_callback_query(c.id, url=f"https://t.me{un}?start={key}")
+    docs = r_json(DOCS_F, {})
+    title = DOC_TITLES.get(key, "Информация")
+    if key not in docs or not docs[key].get("text"):
+        bot.answer_callback_query(c.id, f"ℹ️ Раздел «{title}» пока не заполнен.", show_alert=True)
+        return
+    full_alert = f"{title}\n\n{docs[key]['text']}"
+    bot.answer_callback_query(c.id, full_alert[:200], show_alert=True)
 
 @bot.callback_query_handler(func=lambda c: c.data.startswith("poll_"))
 def cb_poll(c):
